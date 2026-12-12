@@ -501,9 +501,46 @@ impl SchemaContext {
                 title: Some(shape.type_identifier.to_string()),
                 ..JsonSchema::new()
             }
+        } else if shape.is_untagged() {
+            // Untagged enum: each variant is written as its bare payload, with no
+            // discriminant, so the schema is the union of the payload schemas.
+            // This uses anyOf rather than oneOf because untagged variants may
+            // overlap (e.g. `u64` and `f64` both accept `7`), and the parser
+            // simply takes the first variant that fits.
+            let variants: Vec<JsonSchema> = enum_type
+                .variants
+                .iter()
+                .map(|v| match v.data.kind {
+                    // Unit variants are written as the variant name.
+                    StructKind::Unit => JsonSchema {
+                        const_: Some(v.effective_name().to_string()),
+                        ..JsonSchema::new()
+                    },
+                    // Newtype, tuple and struct variants are written exactly like
+                    // the equivalent struct would be.
+                    _ => {
+                        let mut inner =
+                            self.schema_for_struct(shape, v.data.fields, v.data.kind, None);
+                        if matches!(v.data.kind, StructKind::Struct) {
+                            // Struct variants would otherwise be titled with the enum's
+                            // name, which the enclosing schema already carries.
+                            inner.title = None;
+                        }
+                        inner
+                    }
+                })
+                .collect();
+
+            JsonSchema {
+                any_of: Some(variants),
+                description,
+                title: Some(shape.type_identifier.to_string()),
+                ..JsonSchema::new()
+            }
         } else {
             // Complex enum - use oneOf with discriminator
-            // This handles internally tagged, externally tagged, adjacently tagged, and untagged
+            // This handles internally tagged, externally tagged and adjacently tagged
+            // (untagged enums are handled above)
             let variants: Vec<JsonSchema> = enum_type
                 .variants
                 .iter()
@@ -690,6 +727,80 @@ mod tests {
 
         let schema = to_schema::<Message>();
         insta::assert_snapshot!(schema);
+    }
+
+    #[test]
+    fn test_untagged_enum() {
+        #[allow(dead_code)]
+        #[derive(Facet)]
+        #[facet(untagged)]
+        #[repr(u8)]
+        enum Untagged {
+            Num(u64),
+            Text(String),
+        }
+
+        // facet-json writes these as bare `7` and `"hi"`, so the schema must
+        // describe the variant payloads directly, without a discriminant key.
+        assert_eq!(facet_json::to_string(&Untagged::Num(7)).unwrap(), "7");
+        assert_eq!(
+            facet_json::to_string(&Untagged::Text("hi".into())).unwrap(),
+            r#""hi""#
+        );
+
+        let schema = to_schema::<Untagged>();
+        insta::assert_snapshot!(schema);
+    }
+
+    #[test]
+    fn test_untagged_enum_mixed_variants() {
+        #[allow(dead_code)]
+        #[derive(Facet)]
+        #[facet(untagged)]
+        #[repr(u8)]
+        enum Mixed {
+            Empty,
+            Num(u64),
+            Pair(String, bool),
+            Point { x: i32, y: i32 },
+        }
+
+        // What facet-json produces for each variant.
+        assert_eq!(facet_json::to_string(&Mixed::Empty).unwrap(), r#""Empty""#);
+        assert_eq!(facet_json::to_string(&Mixed::Num(7)).unwrap(), "7");
+        assert_eq!(
+            facet_json::to_string(&Mixed::Pair("a".into(), true)).unwrap(),
+            r#"["a",true]"#
+        );
+        assert_eq!(
+            facet_json::to_string(&Mixed::Point { x: 1, y: 2 }).unwrap(),
+            r#"{"x":1,"y":2}"#
+        );
+
+        let schema = schema_for::<Mixed>();
+        assert!(schema.one_of.is_none(), "untagged variants may overlap");
+        let variants = schema.any_of.expect("untagged enum should use anyOf");
+        assert_eq!(variants.len(), 4);
+
+        assert_eq!(variants[0].const_.as_deref(), Some("Empty"));
+        assert!(matches!(
+            variants[1].type_,
+            Some(SchemaTypes::Single(SchemaType::Integer))
+        ));
+        assert!(matches!(
+            variants[2].type_,
+            Some(SchemaTypes::Single(SchemaType::Array))
+        ));
+        assert!(matches!(
+            variants[3].type_,
+            Some(SchemaTypes::Single(SchemaType::Object))
+        ));
+        let point = variants[3].properties.as_ref().expect("struct variant");
+        assert!(point.contains_key("x") && point.contains_key("y"));
+        assert!(
+            variants[3].title.is_none(),
+            "struct variants should not repeat the enum title"
+        );
     }
 
     #[test]
