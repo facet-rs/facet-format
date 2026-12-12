@@ -1,0 +1,7 @@
+---
+source: facet-json-schema/src/lib.rs
+expression: schema
+---
+{
+  "type": "number"
+}

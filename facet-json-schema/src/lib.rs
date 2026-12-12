@@ -65,6 +65,18 @@ pub struct JsonSchema {
     /// For arrays: the items schema
     pub items: Option<Box<JsonSchema>>,
 
+    /// For tuples: the schema of each positional element (JSON Schema 2020-12)
+    #[facet(rename = "prefixItems")]
+    pub prefix_items: Option<Vec<JsonSchema>>,
+
+    /// For arrays: minimum number of elements
+    #[facet(rename = "minItems")]
+    pub min_items: Option<u64>,
+
+    /// For arrays: maximum number of elements
+    #[facet(rename = "maxItems")]
+    pub max_items: Option<u64>,
+
     /// For strings: enumerated values
     #[facet(rename = "enum")]
     pub enum_: Option<Vec<String>>,
@@ -152,6 +164,9 @@ impl JsonSchema {
             required: None,
             additional_properties: None,
             items: None,
+            prefix_items: None,
+            min_items: None,
+            max_items: None,
             enum_: None,
             minimum: None,
             maximum: None,
@@ -399,8 +414,9 @@ impl SchemaContext {
                 self.schema_for_shape(field_shape)
             }
             StructKind::TupleStruct | StructKind::Tuple => {
-                // Tuple struct as array - collect items for prefixItems
-                let _items: Vec<JsonSchema> = fields
+                // Tuple struct as array: one `prefixItems` entry per field, with
+                // `minItems`/`maxItems` pinning the arity so no extra elements validate.
+                let items: Vec<JsonSchema> = fields
                     .iter()
                     .map(|f| {
                         // If the field has a proxy, the proxy type's shape takes precedence
@@ -409,9 +425,12 @@ impl SchemaContext {
                     })
                     .collect();
 
-                // TODO: Use prefixItems for proper tuple schema (JSON Schema 2020-12)
+                let arity = items.len() as u64;
                 JsonSchema {
                     type_: Some(SchemaType::Array.into()),
+                    prefix_items: Some(items),
+                    min_items: Some(arity),
+                    max_items: Some(arity),
                     description,
                     ..JsonSchema::new()
                 }
@@ -689,6 +708,80 @@ mod tests {
         }
 
         let schema = to_schema::<Message>();
+        insta::assert_snapshot!(schema);
+    }
+
+    #[test]
+    fn test_tuple_struct_pair() {
+        #[derive(Facet)]
+        struct Pair(u32, String);
+
+        let schema = to_schema::<Pair>();
+        assert!(
+            schema.contains("prefixItems"),
+            "expected prefixItems in:\n{schema}"
+        );
+        insta::assert_snapshot!(schema);
+    }
+
+    #[test]
+    fn test_tuple_struct_triple_differs_from_pair() {
+        #[derive(Facet)]
+        struct Pair(u32, String);
+
+        #[derive(Facet)]
+        struct Triple(bool, bool, bool);
+
+        let triple = to_schema::<Triple>();
+        assert_ne!(to_schema::<Pair>(), triple);
+        insta::assert_snapshot!(triple);
+    }
+
+    #[test]
+    fn test_native_tuple() {
+        let schema = to_schema::<(u32, String)>();
+        assert!(
+            schema.contains("prefixItems"),
+            "expected prefixItems in:\n{schema}"
+        );
+        insta::assert_snapshot!(schema);
+    }
+
+    #[test]
+    fn test_newtype_struct_is_unchanged() {
+        #[derive(Facet)]
+        struct Meters(f64);
+
+        let schema = to_schema::<Meters>();
+        assert!(!schema.contains("prefixItems"));
+        insta::assert_snapshot!(schema);
+    }
+
+    #[test]
+    fn test_unit_struct_is_unchanged() {
+        #[derive(Facet)]
+        struct Marker;
+
+        let schema = to_schema::<Marker>();
+        assert!(!schema.contains("prefixItems"));
+        insta::assert_snapshot!(schema);
+    }
+
+    #[test]
+    fn test_tuple_enum_variant() {
+        #[allow(dead_code)]
+        #[derive(Facet)]
+        #[repr(C)]
+        enum Shape {
+            Point(i32, i32),
+            Circle(f64),
+        }
+
+        let schema = to_schema::<Shape>();
+        assert!(
+            schema.contains("prefixItems"),
+            "expected prefixItems in:\n{schema}"
+        );
         insta::assert_snapshot!(schema);
     }
 
