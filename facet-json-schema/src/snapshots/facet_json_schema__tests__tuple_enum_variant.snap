@@ -1,0 +1,45 @@
+---
+source: facet-json-schema/src/lib.rs
+expression: schema
+---
+{
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "Point": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": -2147483648
+            },
+            {
+              "type": "integer",
+              "minimum": -2147483648
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "Point"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "Circle": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "Circle"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "title": "Shape"
+}

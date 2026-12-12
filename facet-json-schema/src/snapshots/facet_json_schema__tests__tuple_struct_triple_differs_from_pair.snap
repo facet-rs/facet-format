@@ -1,0 +1,20 @@
+---
+source: facet-json-schema/src/lib.rs
+expression: triple
+---
+{
+  "type": "array",
+  "prefixItems": [
+    {
+      "type": "boolean"
+    },
+    {
+      "type": "boolean"
+    },
+    {
+      "type": "boolean"
+    }
+  ],
+  "minItems": 3,
+  "maxItems": 3
+}
